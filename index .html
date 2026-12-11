@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>P2P E2EE Messenger</title>
+<script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #1e293b; --panel-2: #334155;
+    --accent: #3b82f6; --accent-h: #2563eb; --text: #f8fafc;
+    --muted: #94a3b8; --danger: #ef4444; --ok: #10b981;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { background: var(--bg); color: var(--text); height: 100vh; display: flex; overflow: hidden; }
+  button { cursor: pointer; border: none; border-radius: 8px; padding: 10px 14px; font-weight: 600; transition: .15s; }
+  input, textarea { background: var(--bg); border: 1px solid var(--panel-2); color: var(--text); border-radius: 8px; padding: 10px 12px; outline: none; width: 100%; }
+  input:focus { border-color: var(--accent); }
+  .hidden { display: none !important; }
+
+  /* Auth Screen */
+  #auth-screen { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
+  .auth-card { background: var(--panel); padding: 28px; border-radius: 16px; width: 100%; max-width: 380px; box-shadow: 0 20px 40px rgba(0,0,0,.4); }
+  .auth-tabs { display: flex; gap: 8px; margin-bottom: 20px; }
+  .auth-tab { flex: 1; background: var(--panel-2); color: var(--muted); }
+  .auth-tab.active { background: var(--accent); color: #fff; }
+  .form-group { margin-bottom: 14px; }
+  .form-group label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .err { color: var(--danger); font-size: 13px; margin-bottom: 10px; min-height: 18px; }
+  .btn-primary { background: var(--accent); color: #fff; width: 100%; }
+  .btn-primary:hover { background: var(--accent-h); }
+
+  /* Main Layout */
+  #app { display: flex; width: 100%; height: 100%; }
+  .sidebar { width: 300px; background: var(--panel); border-right: 1px solid var(--panel-2); display: flex; flex-direction: column; }
+  .me-bar { padding: 14px; border-bottom: 1px solid var(--panel-2); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .me-info { display: flex; align-items: center; gap: 10px; cursor: pointer; flex: 1; padding: 4px; border-radius: 8px; }
+  .me-info:hover { background: var(--panel-2); }
+  .avatar { width: 38px; height: 38px; border-radius: 50%; background: var(--accent); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 15px; flex-shrink: 0; text-transform: uppercase; }
+  .status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; margin-right: 4px; }
+  .status-dot.online { background: var(--ok); }
+  .search-box { padding: 12px; border-bottom: 1px solid var(--panel-2); display: flex; gap: 6px; }
+  .chat-list { flex: 1; overflow-y: auto; }
+  .chat-item { padding: 12px 14px; display: flex; align-items: center; gap: 10px; cursor: pointer; border-bottom: 1px solid rgba(255,255,255,.04); }
+  .chat-item:hover, .chat-item.active { background: var(--panel-2); }
+  .chat-meta { flex: 1; min-width: 0; }
+  .chat-name { font-weight: 600; font-size: 14px; display: flex; justify-content: space-between; }
+  .chat-last { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+
+  /* Chat Area */
+  .main { flex: 1; display: flex; flex-direction: column; background: var(--bg); position: relative; }
+  .chat-header { padding: 14px 18px; background: var(--panel); border-bottom: 1px solid var(--panel-2); display: flex; align-items: center; justify-content: space-between; }
+  .chat-actions { display: flex; gap: 8px; }
+  .icon-btn { background: var(--panel-2); color: var(--text); padding: 8px 11px; font-size: 14px; }
+  .icon-btn:hover { background: var(--accent); }
+  .messages { flex: 1; padding: 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 72%; padding: 10px 14px; border-radius: 14px; font-size: 14px; line-height: 1.4; word-break: break-word; }
+  .msg.me { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+  .msg.peer { align-self: flex-start; background: var(--panel); border-bottom-left-radius: 4px; }
+  .msg-time { font-size: 10px; opacity: .75; margin-top: 4px; text-align: right; }
+  .composer { padding: 12px 16px; background: var(--panel); border-top: 1px solid var(--panel-2); display: flex; gap: 8px; align-items: center; }
+  .empty-state { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--muted); flex-direction: column; gap: 8px; text-align: center; padding: 20px; }
+
+  /* Modals */
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.65); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
+  .modal { background: var(--panel); border-radius: 16px; padding: 24px; width: 100%; max-width: 400px; box-shadow: 0 20px 50px rgba(0,0,0,.5); position: relative; }
+  .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
+  .close-btn { background: transparent; color: var(--muted); font-size: 20px; padding: 2px 8px; }
+  .qr-box { background: #fff; padding: 14px; border-radius: 12px; display: flex; align-items: center; justify-content: center; width: fit-content; margin: 14px auto; }
+  .profile-row { background: var(--bg); padding: 10px 12px; border-radius: 8px; margin-bottom: 10px; font-size: 13px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .profile-label { color: var(--muted); font-size: 11px; margin-bottom: 4px; }
+  .badge-e2ee { background: rgba(16,185,129,.15); color: var(--ok); padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; }
+
+  /* Call Overlay */
+  .call-box { position: fixed; bottom: 20px; right: 20px; width: 320px; background: var(--panel); border: 1px solid var(--panel-2); border-radius: 14px; padding: 14px; z-index: 90; box-shadow: 0 12px 30px rgba(0,0,0,.5); }
+  video { width: 100%; border-radius: 8px; background: #000; margin-top: 8px; }
+  .recording { background: var(--danger) !important; animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .6; } }
+  @media (max-width: 700px) {
+    .sidebar { width: 100%; }
+    .sidebar.mobile-hide { display: none; }
+    .main.mobile-hide { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<!-- AUTH -->
+<div id="auth-screen">
+  <div class="auth-card">
+    <h2 style="margin-bottom:6px;">P2P E2EE Messenger</h2>
+    <p style="font-size:13px;color:var(--muted);margin-bottom:18px;">Децентрализованный чат без серверов</p>
+    <div class="auth-tabs">
+      <button class="auth-tab active" id="tab-login" onclick="switchAuth('login')">Вход</button>
+      <button class="auth-tab" id="tab-reg" onclick="switchAuth('reg')">Регистрация</button>
+    </div>
+    <div class="form-group">
+      <label>Имя пользователя (@username, латиница)</label>
+      <input id="auth-user" placeholder="alex_dev" autocomplete="username">
+    </div>
+    <div class="form-group hidden" id="reg-name-group">
+      <label>Отображаемое имя</label>
+      <input id="auth-display" placeholder="Алексей">
+    </div>
+    <div class="form-group">
+      <label>Пароль</label>
+      <input id="auth-pass" type="password" placeholder="••••••••">
+    </div>
+    <div class="err" id="auth-err"></div>
+    <button class="btn-primary" id="auth-submit" onclick="handleAuth()">Войти</button>
+  </div>
+</div>
+
+<!-- APP -->
+<div id="app" class="hidden">
+  <div class="sidebar" id="sidebar">
+    <div class="me-bar">
+      <div class="me-info" onclick="openProfile()" title="Открыть профиль и QR-код">
+        <div class="avatar" id="me-avatar">U</div>
+        <div style="min-width:0;">
+          <div style="font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="me-name">@user</div>
+          <div style="font-size:11px;color:var(--muted);"><span class="status-dot" id="net-dot"></span><span id="net-status">Подключение...</span></div>
+        </div>
+      </div>
+      <button class="icon-btn" onclick="openProfile()" title="Мой профиль и QR">QR</button>
+    </div>
+    <div class="search-box">
+      <input id="peer-search" placeholder="Добавить @username...">
+      <button class="btn-primary" style="width:auto;padding:8px 12px;" onclick="addContact()">+</button>
+    </div>
+    <div class="chat-list" id="chat-list"></div>
+  </div>
+
+  <div class="main mobile-hide" id="main-area">
+    <div class="empty-state" id="empty-chat">
+      <div style="font-size:36px;">🔒</div>
+      <h3>Выберите чат или добавьте друга</h3>
+      <p style="font-size:13px;max-width:300px;">Нажмите на свой профиль слева сверху, чтобы открыть QR-код или скопировать ссылку-приглашение.</p>
+      <button class="btn-primary" style="width:auto;margin-top:8px;" onclick="openProfile()">Мой профиль и QR-код</button>
+    </div>
+
+    <div id="active-chat" class="hidden" style="display:flex;flex-direction:column;height:100%;">
+      <div class="chat-header">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <button class="icon-btn" onclick="backToList()">←</button>
+          <div class="avatar" id="peer-avatar">P</div>
+          <div>
+            <div style="font-weight:700;font-size:15px;" id="peer-title">@peer</div>
+            <div style="font-size:11px;color:var(--muted);" id="peer-status">Ожидание P2P...</div>
+          </div>
+        </div>
+        <div class="chat-actions">
+          <button class="icon-btn" onclick="startCall(false)" title="Аудиозвонок">📞</button>
+          <button class="icon-btn" onclick="startCall(true)" title="Видеозвонок">📹</button>
+        </div>
+      </div>
+      <div class="messages" id="messages"></div>
+      <div class="composer">
+        <input type="file" id="file-input" class="hidden" onchange="sendFile(event)">
+        <button class="icon-btn" onclick="document.getElementById('file-input').click()" title="Прикрепить файл">📎</button>
+        <button class="icon-btn" id="mic-btn" onclick="toggleRecord()" title="Голосовое сообщение">🎤</button>
+        <input id="msg-input" placeholder="Зашифрованное сообщение..." onkeydown="if(event.key==='Enter')sendText()">
+        <button class="btn-primary" style="width:auto;" onclick="sendText()">➤</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- PROFILE MODAL -->
+<div id="profile-modal" class="modal-backdrop hidden" onclick="if(event.target===this)closeProfile()">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Мой профиль</h3>
+      <button class="close-btn" onclick="closeProfile()">×</button>
+    </div>
+    <div style="text-align:center;margin-bottom:14px;">
+      <div class="avatar" id="prof-avatar" style="width:64px;height:64px;font-size:24px;margin:0 auto 10px;">U</div>
+      <div style="font-weight:700;font-size:18px;" id="prof-display">Имя</div>
+      <div style="color:var(--accent);font-size:14px;margin-top:2px;" id="prof-username">@username</div>
+      <div style="margin-top:8px;"><span class="badge-e2ee">E2EE ECDH P-256 + AES-256</span></div>
+    </div>
+
+    <div class="profile-label">QR-код для добавления в друзья</div>
+    <div class="qr-box" id="qr-container"></div>
+    <p style="text-align:center;font-size:12px;color:var(--muted);margin-bottom:14px;">Покажите этот QR-код другу или отправьте ссылку ниже</p>
+
+    <div class="profile-label">Имя пользователя</div>
+    <div class="profile-row">
+      <span id="prof-copy-user" style="font-family:monospace;">@username</span>
+      <button class="icon-btn" style="padding:5px 10px;font-size:12px;" onclick="copyText(currentUser.username, this)">Копировать</button>
+    </div>
+
+    <div class="profile-label">Прямая ссылка-приглашение</div>
+    <div class="profile-row">
+      <span id="prof-invite-link" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;">...</span>
+      <button class="icon-btn" style="padding:5px 10px;font-size:12px;flex-shrink:0;" onclick="copyInviteLink(this)">Ссылка</button>
+    </div>
+
+    <div class="profile-label">Отпечаток публичного ключа (Fingerprint)</div>
+    <div class="profile-row">
+      <span id="prof-fingerprint" style="font-family:monospace;font-size:11px;color:var(--muted);word-break:break-all;">—</span>
+    </div>
+
+    <button style="background:rgba(239,68,68,.15);color:var(--danger);width:100%;margin-top:8px;" onclick="logout()">Выйти из аккаунта</button>
+  </div>
+</div>
+
+<!-- CALL OVERLAY -->
+<div id="call-box" class="call-box hidden">
+  <div style="display:flex;justify-content:space-between;align-items:center;">
+    <strong id="call-title">Звонок...</strong>
+    <button style="background:var(--danger);color:#fff;padding:5px 10px;font-size:12px;" onclick="endCall()">Сбросить</button>
+  </div>
+  <video id="remote-video" autoplay playsinline></video>
+  <video id="local-video" autoplay playsinline muted style="width:90px;position:absolute;bottom:22px;right:22px;border:1px solid #fff;"></video>
+</div>
+
+<script>
+let authMode = 'login';
+let currentUser = null;
+let peer = null;
+let myKeyPair = null;
+let myPubJwk = null;
+let connections = {};
+let sharedKeys = {};
+let activeChat = null;
+let mediaRecorder = null;
+let audioChunks = [];
+let currentCall = null;
+let localStream = null;
+
+function switchAuth(mode) {
+  authMode = mode;
+  document.getElementById('tab-login').classList.toggle('active', mode === 'login');
+  document.getElementById('tab-reg').classList.toggle('active', mode === 'reg');
+  document.getElementById('reg-name-group').classList.toggle('hidden', mode === 'login');
+  document.getElementById('auth-submit').textContent = mode === 'login' ? 'Войти' : 'Создать аккаунт';
+  document.getElementById('auth-err').textContent = '';
+}
+
+async function sha256(str) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function handleAuth() {
+  const rawUser = document.getElementById('auth-user').value.trim().toLowerCase().replace(/^@/, '');
+  const pass = document.getElementById('auth-pass').value;
+  const display = document.getElementById('auth-display').value.trim() || rawUser;
+  const err = document.getElementById('auth-err');
+
+  if (!/^[a-z0-9_]{3,20}$/.test(rawUser)) {
+    err.textContent = 'Никнейм: 3-20 латинских букв, цифр или _';
+    return;
+  }
+  if (pass.length < 4) {
+    err.textContent = 'Пароль должен быть не короче 4 символов';
+    return;
+  }
+
+  const users = JSON.parse(localStorage.getItem('p2p_users') || '{}');
+  const passHash = await sha256(rawUser + ':' + pass);
+
+  if (authMode === 'reg') {
+    if (users[rawUser]) {
+      err.textContent = 'Этот @username уже занят на этом устройстве';
+      return;
+    }
+    users[rawUser] = { username: rawUser, displayName: display, passHash };
+    localStorage.setItem('p2p_users', JSON.stringify(users));
+  } else {
+    if (!users[rawUser] || users[rawUser].passHash !== passHash) {
+      err.textContent = 'Неверный @username или пароль';
+      return;
+    }
+  }
+
+  localStorage.setItem('p2p_session', rawUser);
+  await initApp(users[rawUser]);
+}
+
+async function initApp(user) {
+  currentUser = user;
+  document.getElementById('auth-screen').classList.add('hidden');
+  document.getElementById('app').classList.remove('hidden');
+  document.getElementById('me-name').textContent = '@' + user.username;
+  document.getElementById('me-avatar').textContent = (user.displayName || user.username)[0];
+
+  myKeyPair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey']);
+  myPubJwk = await crypto.subtle.exportKey('jwk', myKeyPair.publicKey);
+
+  initPeer();
+  renderChatList();
+
+  // Check invite query param ?add=username
+  const params = new URLSearchParams(location.search);
+  const addFriend = params.get('add');
+  if (addFriend && addFriend !== currentUser.username) {
+    history.replaceState({}, '', location.pathname);
+    addContactByName(addFriend);
+  }
+}
+
+function initPeer() {
+  const peerId = 'p2p_msg_' + currentUser.username;
+  peer = new Peer(peerId);
+
+  peer.on('open', () => {
+    document.getElementById('net-dot').classList.add('online');
+    document.getElementById('net-status').textContent = 'В сети (P2P)';
+    getChats().forEach(u => connectToPeer(u));
+  });
+
+  peer.on('disconnected', () => {
+    document.getElementById('net-dot').classList.remove('online');
+    document.getElementById('net-status').textContent = 'Переподключение...';
+    peer.reconnect();
+  });
+
+  peer.on('connection', conn => setupConnection(conn));
+
+  peer.on('call', async call => {
+    const caller = call.peer.replace('p2p_msg_', '');
+    if (!confirm('Входящий звонок от @' + caller + '. Принять?')) {
+      call.close();
+      return;
+    }
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+    } catch {
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    }
+    document.getElementById('local-video').srcObject = localStream;
+    document.getElementById('call-title').textContent = 'Звонок: @' + caller;
+    document.getElementById('call-box').classList.remove('hidden');
+    call.answer(localStream);
+    currentCall = call;
+    call.on('stream', rem => document.getElementById('remote-video').srcObject = rem);
+    call.on('close', endCall);
+  });
+}
+
+function connectToPeer(username) {
+  if (username === currentUser.username || connections[username]?.open) return;
+  const conn = peer.connect('p2p_msg_' + username, { reliable: true });
+  setupConnection(conn);
+}
+
+function setupConnection(conn) {
+  const username = conn.peer.replace('p2p_msg_', '');
+  connections[username] = conn;
+
+  conn.on('open', () => {
+    conn.send({ type: 'pubkey', jwk: myPubJwk, displayName: currentUser.displayName });
+    updatePeerStatus();
+  });
+
+  conn.on('data', async data => {
+    if (data.type === 'pubkey') {
+      const imported = await crypto.subtle.importKey('jwk', data.jwk, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+      sharedKeys[username] = await crypto.subtle.deriveKey(
+        { name: 'ECDH', public: imported },
+        myKeyPair.privateKey,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      );
+      ensureChat(username);
+      updatePeerStatus();
+    } else if (data.type === 'msg' && sharedKeys[username]) {
+      const plain = await decryptData(sharedKeys[username], data.iv, data.cipher);
+      const payload = JSON.parse(plain);
+      saveMessage(username, { from: 'peer', ...payload, time: Date.now() });
+      if (activeChat === username) renderMessages();
+      renderChatList();
+    }
+  });
+
+  conn.on('close', updatePeerStatus);
+}
+
+async function encryptData(key, text) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(text));
+  return { iv: Array.from(iv), cipher: Array.from(new Uint8Array(cipher)) };
+}
+
+async function decryptData(key, ivArr, cipherArr) {
+  const dec = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(ivArr) }, key, new Uint8Array(cipherArr));
+  return new TextDecoder().decode(dec);
+}
+
+function storageKey() { return 'p2p_chats_' + currentUser.username; }
+function getAllData() { return JSON.parse(localStorage.getItem(storageKey()) || '{}'); }
+function getChats() { return Object.keys(getAllData()); }
+
+function ensureChat(username) {
+  const data = getAllData();
+  if (!data[username]) {
+    data[username] = [];
+    localStorage.setItem(storageKey(), JSON.stringify(data));
+    renderChatList();
+  }
+}
+
+function saveMessage(username, msg) {
+  const data = getAllData();
+  if (!data[username]) data[username] = [];
+  data[username].push(msg);
+  localStorage.setItem(storageKey(), JSON.stringify(data));
+}
+
+function addContact() {
+  const input = document.getElementById('peer-search');
+  const target = input.value.trim().toLowerCase().replace(/^@/, '');
+  input.value = '';
+  addContactByName(target);
+}
+
+function addContactByName(target) {
+  if (!/^[a-z0-9_]{3,20}$/.test(target) || target === currentUser.username) return;
+  ensureChat(target);
+  connectToPeer(target);
+  openChat(target);
+}
+
+function renderChatList() {
+  const list = document.getElementById('chat-list');
+  const data = getAllData();
+  list.innerHTML = '';
+  Object.keys(data).forEach(u => {
+    const msgs = data[u];
+    const last = msgs[msgs.length - 1];
+    const preview = last ? (last.kind === 'text' ? last.text : last.kind === 'audio' ? '🎤 Голосовое' : '📎 ' + last.name) : 'Нет сообщений';
+    const div = document.createElement('div');
+    div.className = 'chat-item' + (activeChat === u ? ' active' : '');
+    div.innerHTML = `<div class="avatar">${u[0]}</div>
+      <div class="chat-meta">
+        <div class="chat-name"><span>@${u}</span></div>
+        <div class="chat-last">${escapeHtml(preview)}</div>
+      </div>`;
+    div.onclick = () => openChat(u);
+    list.appendChild(div);
+  });
+}
+
+function openChat(username) {
+  activeChat = username;
+  document.getElementById('sidebar').classList.add('mobile-hide');
+  document.getElementById('main-area').classList.remove('mobile-hide');
+  document.getElementById('empty-chat').classList.add('hidden');
+  document.getElementById('active-chat').classList.remove('hidden');
+  document.getElementById('peer-title').textContent = '@' + username;
+  document.getElementById('peer-avatar').textContent = username[0];
+  connectToPeer(username);
+  updatePeerStatus();
+  renderChatList();
+  renderMessages();
+}
+
+function backToList() {
+  activeChat = null;
+  document.getElementById('sidebar').classList.remove('mobile-hide');
+  document.getElementById('main-area').classList.add('mobile-hide');
+}
+
+function updatePeerStatus() {
+  if (!activeChat) return;
+  const isReady = connections[activeChat]?.open && sharedKeys[activeChat];
+  document.getElementById('peer-status').textContent = isReady ? '🔒 E2EE соединение активно' : 'Оффлайн / ожидание ключа...';
+}
+
+function renderMessages() {
+  const box = document.getElementById('messages');
+  const msgs = getAllData()[activeChat] || [];
+  box.innerHTML = '';
+  msgs.forEach(m => {
+    const div = document.createElement('div');
+    div.className = 'msg ' + m.from;
+    let body = '';
+    if (m.kind === 'text') body = escapeHtml(m.text);
+    else if (m.kind === 'audio') body = `<audio controls src="${m.data}" style="max-width:220px;height:34px;"></audio>`;
+    else if (m.kind === 'file') body = `<a href="${m.data}" download="${escapeHtml(m.name)}" style="color:inherit;text-decoration:underline;">📎 ${escapeHtml(m.name)}</a>`;
+    const t = new Date(m.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    div.innerHTML = `${body}<div class="msg-time">${t}</div>`;
+    box.appendChild(div);
+  });
+  box.scrollTop = box.scrollHeight;
+}
+
+async function sendPayload(payload) {
+  if (!activeChat) return;
+  if (!connections[activeChat]?.open || !sharedKeys[activeChat]) {
+    alert('Собеседник не в сети. Сообщения отправляются только напрямую по P2P.');
+    return;
+  }
+  const enc = await encryptData(sharedKeys[activeChat], JSON.stringify(payload));
+  connections[activeChat].send({ type: 'msg', ...enc });
+  saveMessage(activeChat, { from: 'me', ...payload, time: Date.now() });
+  renderMessages();
+  renderChatList();
+}
+
+function sendText() {
+  const inp = document.getElementById('msg-input');
+  const text = inp.value.trim();
+  if (!text) return;
+  inp.value = '';
+  sendPayload({ kind: 'text', text });
+}
+
+function sendFile(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) { alert('Максимум 5 МБ'); return; }
+  const reader = new FileReader();
+  reader.onload = () => sendPayload({ kind: 'file', name: file.name, data: reader.result });
+  reader.readAsDataURL(file);
+  e.target.value = '';
+}
+
+async function toggleRecord() {
+  const btn = document.getElementById('mic-btn');
+  if (mediaRecorder && mediaRecorder.state === 'recording') {
+    mediaRecorder.stop();
+    btn.classList.remove('recording');
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    audioChunks = [];
+    mediaRecorder = new MediaRecorder(stream);
+    mediaRecorder.ondataavailable = e => audioChunks.push(e.data);
+    mediaRecorder.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      const blob = new Blob(audioChunks, { type: 'audio/webm' });
+      const reader = new FileReader();
+      reader.onload = () => sendPayload({ kind: 'audio', data: reader.result });
+      reader.readAsDataURL(blob);
+    };
+    mediaRecorder.start();
+    btn.classList.add('recording');
+  } catch {
+    alert('Нет доступа к микрофону');
+  }
+}
+
+async function startCall(withVideo) {
+  if (!activeChat || !connections[activeChat]?.open) { alert('Собеседник оффлайн'); return; }
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: withVideo });
+    document.getElementById('local-video').srcObject = localStream;
+    document.getElementById('call-title').textContent = 'Звонок: @' + activeChat;
+    document.getElementById('call-box').classList.remove('hidden');
+    currentCall = peer.call('p2p_msg_' + activeChat, localStream);
+    currentCall.on('stream', rem => document.getElementById('remote-video').srcObject = rem);
+    currentCall.on('close', endCall);
+  } catch {
+    alert('Ошибка доступа к камере/микрофону');
+  }
+}
+
+function endCall() {
+  if (currentCall) { currentCall.close(); currentCall = null; }
+  if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
+  document.getElementById('call-box').classList.add('hidden');
+}
+
+/* PROFILE & QR */
+function getInviteUrl() {
+  const base = location.origin !== 'null' ? (location.origin + location.pathname) : 'https://p2p-messenger.local/';
+  return base + '?add=' + encodeURIComponent(currentUser.username);
+}
+
+async function openProfile() {
+  document.getElementById('prof-avatar').textContent = (currentUser.displayName || currentUser.username)[0];
+  document.getElementById('prof-display').textContent = currentUser.displayName || currentUser.username;
+  document.getElementById('prof-username').textContent = '@' + currentUser.username;
+  document.getElementById('prof-copy-user').textContent = '@' + currentUser.username;
+
+  const inviteUrl = getInviteUrl();
+  document.getElementById('prof-invite-link').textContent = inviteUrl;
+
+  if (myPubJwk) {
+    const fp = await sha256(myPubJwk.x + ':' + myPubJwk.y);
+    document.getElementById('prof-fingerprint').textContent = fp.match(/.{1,4}/g).slice(0, 8).join(':').toUpperCase();
+  }
+
+  const qrBox = document.getElementById('qr-container');
+  qrBox.innerHTML = '';
+  if (typeof QRCode !== 'undefined') {
+    new QRCode(qrBox, { text: inviteUrl, width: 170, height: 170, colorDark: '#0f172a', colorLight: '#ffffff' });
+  } else {
+    qrBox.textContent = '@' + currentUser.username;
+  }
+
+  document.getElementById('profile-modal').classList.remove('hidden');
+}
+
+function closeProfile() {
+  document.getElementById('profile-modal').classList.add('hidden');
+}
+
+function copyText(text, btn) {
+  navigator.clipboard.writeText(text);
+  const orig = btn.textContent;
+  btn.textContent = 'Готово!';
+  setTimeout(() => btn.textContent = orig, 1500);
+}
+
+function copyInviteLink(btn) {
+  copyText(getInviteUrl(), btn);
+}
+
+function logout() {
+  localStorage.removeItem('p2p_session');
+  location.reload();
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+
+window.onload = () => {
+  const saved = localStorage.getItem('p2p_session');
+  const users = JSON.parse(localStorage.getItem('p2p_users') || '{}');
+  if (saved && users[saved]) initApp(users[saved]);
+};
+</script>
+</body>
+</html>
